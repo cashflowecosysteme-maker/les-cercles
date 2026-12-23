@@ -1084,7 +1084,7 @@ const url = new URL(request.url);
     const path = url.pathname;
 
     if (path === '/' || path === '') {
-      return Response.redirect(url.origin + '/login.html', 302);
+      return env.ASSETS.fetch(request);
     }
     // Lien de création d'équipe / parrainage → inscription
     if (path.startsWith('/r/')) {
