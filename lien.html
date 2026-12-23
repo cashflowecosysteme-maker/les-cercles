@@ -29,6 +29,9 @@ table{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}
 th{text-align:left;color:var(--t3);font-size:11px;text-transform:uppercase;padding:8px 6px}
 td{padding:10px 6px;border-top:1px solid rgba(123,92,255,.1);color:var(--t2)}
 td strong{color:#fff}
+/* Signature NyXia — éclairage derrière tout le contenu, sans bloquer les clics. */
+body{isolation:isolate}
+#starry-canvas{position:fixed;inset:0;z-index:-1;pointer-events:none}
 </style>
 
 <script>
@@ -50,6 +53,8 @@ function showMsg(id, text, ok) {
 </script>
 </head>
 <body>
+<canvas id="starry-canvas" aria-hidden="true"></canvas>
+<script src="/starry-bg.js" defer></script>
 
 <div style="max-width:640px;margin:0 auto">
   <h2>✏️ Ton lien personnel de cercle</h2>

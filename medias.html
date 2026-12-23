@@ -12,6 +12,9 @@
 html,body{height:100%;background:var(--bg1);color:var(--t2);font-family:Outfit,sans-serif}
 body{padding:28px;overflow-y:auto}
 h2{font-family:'Space Grotesk',sans-serif;font-size:22px;color:#fff;margin-bottom:6px}
+/* Signature NyXia — éclairage derrière tout le contenu, sans bloquer les clics. */
+body{isolation:isolate}
+#starry-canvas{position:fixed;inset:0;z-index:-1;pointer-events:none}
 </style>
 <script>
 var TOKEN = sessionStorage.getItem('nyxia_token') || '';
@@ -64,6 +67,8 @@ async function searchMedias() {
 </script>
 </head>
 <body>
+<canvas id="starry-canvas" aria-hidden="true"></canvas>
+<script src="/starry-bg.js" defer></script>
 <div style="max-width:900px;margin:0 auto;width:100%">
   <h2 style="font-family:'Space Grotesk',sans-serif;font-size:22px;margin-bottom:4px">✨ Banque d'images - Sons et Vidéos</h2>
   <p style="color:var(--t3);font-size:13px;margin-bottom:20px">Puise des images, vidéos et sons directement dans le Cercle pour habiller tes créations.</p>

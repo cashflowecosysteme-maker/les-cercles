@@ -34,6 +34,9 @@ td{padding:12px 6px;border-top:1px solid rgba(123,92,255,.1);color:var(--t2)}
 td strong{color:#fff}
 #form-wrap{display:none}
 .msg{font-size:13px;margin-top:8px;display:none}.msg.ok{display:block;color:var(--green)}.msg.err{display:block;color:#ff6b6b}
+/* Signature NyXia — éclairage derrière tout le contenu, sans bloquer les clics. */
+body{isolation:isolate}
+#starry-canvas{position:fixed;inset:0;z-index:-1;pointer-events:none}
 </style>
 <script>
 var TOKEN = sessionStorage.getItem('nyxia_token') || '';
@@ -59,6 +62,8 @@ function money(n){ return Number(n||0).toLocaleString('fr-CA',{minimumFractionDi
 </script>
 </head>
 <body>
+<canvas id="starry-canvas" aria-hidden="true"></canvas>
+<script src="/starry-bg.js" defer></script>
 <div style="max-width:1100px;margin:0 auto">
   <div class="top-row">
     <div>

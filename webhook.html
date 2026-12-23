@@ -17,11 +17,16 @@ code,pre{display:block;padding:12px;border-radius:12px;background:rgba(6,10,24,.
 .ok{color:var(--green);font-size:13px}
 .warn{color:#F4C842;font-size:13px;margin-top:8px}
 ul{margin:8px 0 0 18px;color:var(--t2);font-size:13px}
+/* Signature NyXia — éclairage derrière tout le contenu, sans bloquer les clics. */
+body{isolation:isolate}
+#starry-canvas{position:fixed;inset:0;z-index:-1;pointer-events:none}
 </style>
 <script>
 var TOKEN=(function(){try{var q=new URLSearchParams(location.search);var t=q.get('t');if(t){sessionStorage.setItem('nyxia_token',t);return t;}}catch(e){}return sessionStorage.getItem('nyxia_token')||'';})();
 </script>
 </head><body>
+<canvas id="starry-canvas" aria-hidden="true"></canvas>
+<script src="/starry-bg.js" defer></script>
 <h1>Webhook ventes</h1>
 <p class="sub">Tu reçois l’argent de <b style="color:#fff">tes</b> produits. Ce webhook enregistre les commissions dues à <b style="color:#fff">tes</b> promoteurs — le Super Admin ne les paie pas à ta place.</p>
 

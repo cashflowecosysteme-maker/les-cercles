@@ -35,6 +35,9 @@ h1{font-family:'Space Grotesk',sans-serif;font-size:24px;color:#fff;margin-botto
 .btn-ghost{background:rgba(123,92,255,.12);border:1px solid rgba(123,92,255,.25);color:#fff}
 .mkt-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
 @media(max-width:700px){.mkt-stats{grid-template-columns:1fr 1fr}}
+/* Signature NyXia — éclairage derrière tout le contenu, sans bloquer les clics. */
+body{isolation:isolate}
+#starry-canvas{position:fixed;inset:0;z-index:-1;pointer-events:none}
 </style>
 <script>
 var TOKEN=sessionStorage.getItem('nyxia_token')||'';
@@ -48,6 +51,8 @@ async function api(p,m,b){
 function money(n){return Number(n||0).toLocaleString('fr-CA',{minimumFractionDigits:2,maximumFractionDigits:2})+' $'}
 </script>
 </head><body>
+<canvas id="starry-canvas" aria-hidden="true"></canvas>
+<script src="/starry-bg.js" defer></script>
 <div style="max-width:1100px;margin:0 auto">
   <h1 id="hello">Bienvenue</h1>
   <p class="sub">Vue Admin commerçant — produits, cercle et revenus</p>
