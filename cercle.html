@@ -41,6 +41,16 @@ function money(n){return Number(n||0).toLocaleString('fr-CA',{minimumFractionDig
 </head><body>
 
 <div style="max-width:1100px;margin:0 auto">
+  <div class="lien-box" style="flex-wrap:wrap">
+    <div class="meta">
+      <div class="lbl">Ton lien personnel d’invitation</div>
+      <div style="font-size:16px;color:#fff;font-weight:600;margin-bottom:8px">Développe ton équipe de promoteurs</div>
+      <p class="sub" style="margin-bottom:10px">Partage ce lien pour inviter de nouveaux promoteurs à rejoindre ton cercle.</p>
+      <a id="team-invite" style="color:#c4b5fd;font-size:13px;word-break:break-all" target="_blank" rel="noopener">Chargement de ton lien…</a>
+      <p id="invite-status" role="status" style="color:var(--t3);font-size:12px;margin-top:8px"></p>
+    </div>
+    <button id="invite-copy" type="button" class="btn btn-ghost" disabled>Copier mon lien</button>
+  </div>
   <div class="card">
     <div class="top-row">
       <div style="font-weight:600;color:#fff;font-size:16px"><span id="team-count">👥 Mon équipe</span></div>
@@ -65,6 +75,27 @@ function money(n){return Number(n||0).toLocaleString('fr-CA',{minimumFractionDig
       var info=document.createElement('span');info.style.color='var(--t3)';info.textContent='Cercle '+m.depth;row.appendChild(info);list.appendChild(row);
     });
   }
+  var invite=document.getElementById('team-invite'), copy=document.getElementById('invite-copy'), status=document.getElementById('invite-status');
+  var inviteUrl='';
+  api('/api/check-auth','POST',{token:TOKEN}).then(function(d){
+    var code=String(d.code||d.affiliate_code||'').trim().toUpperCase();
+    if(!d.valid || d.role!=='admin' || !/^[A-Z0-9_-]{1,80}$/.test(code))throw Error('Lien indisponible — reconnecte-toi.');
+    var url=new URL('https://promoteurs.nyxia.top/cercle-entraide');
+    url.searchParams.set('ref',code);
+    inviteUrl=url.href;
+    invite.href=inviteUrl;
+    invite.textContent=inviteUrl;
+    copy.disabled=false;
+  }).catch(function(e){invite.textContent=e.message||'Lien indisponible.'});
+  copy.addEventListener('click',async function(){
+    if(!inviteUrl)return;
+    try{
+      await navigator.clipboard.writeText(inviteUrl);
+      status.textContent='Lien copié !';
+    }catch(e){
+      status.textContent='Copie le lien affiché ci-dessus.';
+    }
+  });
   search.addEventListener('input',render);
   api('/api/team','POST',{token:TOKEN}).then(function(d){
     if(!d.success)throw Error(d.error||'Équipe indisponible.');
