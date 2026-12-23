@@ -41,7 +41,8 @@ var TOKEN=(function(){try{var q=new URLSearchParams(location.search);var t=q.get
     <li><b>email</b> — acheteur</li>
     <li><b>amount</b> — montant de la vente</li>
     <li><b>ref</b> — code unique du promoteur (empreinte)</li>
-    <li><b>product_id</b> — id produit Répertoire (optionnel mais recommandé)</li>
+    <li><b>transaction_id</b> — identifiant unique de la transaction (obligatoire, identique lors des reprises)</li>
+    <li><b>product_id</b> — id produit Répertoire (obligatoire)</li>
   </ul>
 </div>
 
@@ -50,7 +51,7 @@ var TOKEN=(function(){try{var q=new URLSearchParams(location.search);var t=q.get
   <ul>
     <li>Automatisation → Nouvelle vente → Webhook</li>
     <li>Colle <b>ton URL</b> ci-dessus</li>
-    <li>Le champ <code style="display:inline;padding:2px 6px">ref</code> doit voyager avec le lien d’affiliation du promoteur</li>
+    <li>Vérifie que la notification de vente confirmée contient le code <code style="display:inline;padding:2px 6px">ref</code>, l’identifiant de produit NyXia, le montant et un identifiant unique de transaction. Si nécessaire, utilise un intermédiaire pour mapper ces champs.</li>
   </ul>
   <p class="warn">Sans signal de vente (webhook), les commissions ne s’écrivent pas — quel que soit l’outil.</p>
 </div>

@@ -68,7 +68,7 @@ function showMsg(id, text, ok) {
     var auth = await api('/api/check-auth','POST',{token:TOKEN});
     var code = (auth && auth.code) || '';
     box.innerHTML = list.map(function(p){
-      var link = (location.origin||'') + '/r/' + code + '?pid=' + (p.id||'');
+      var link = 'https://repertoire.nyxia.top/produit.html?id=' + encodeURIComponent(p.id||'') + '&ref=' + encodeURIComponent(code);
       return '<div style="padding:12px 0;border-bottom:1px solid rgba(123,92,255,.1)">'
         + '<strong style="color:#fff">'+(p.title||'')+'</strong> — '+(p.price||0)+' $'
         + '<div class="row" style="margin-top:8px"><input readonly value="'+link+'" style="flex:1"><button class="btn btn-ghost" onclick="navigator.clipboard.writeText(this.previousElementSibling.value)">Copier</button></div>'

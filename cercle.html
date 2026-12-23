@@ -43,13 +43,33 @@ function money(n){return Number(n||0).toLocaleString('fr-CA',{minimumFractionDig
 <div style="max-width:1100px;margin:0 auto">
   <div class="card">
     <div class="top-row">
-      <div style="font-weight:600;color:#fff;font-size:16px">👥 Mon équipe (0)</div>
-      <input class="search" type="search" placeholder="Rechercher par nom ou email…">
+      <div style="font-weight:600;color:#fff;font-size:16px"><span id="team-count">👥 Mon équipe</span></div>
+      <input id="team-search" class="search" type="search" placeholder="Rechercher par nom ou email…">
     </div>
-    <div class="empty">
-      Aucun partenaire pour le moment
-      <small>Partage ton lien et fais grandir ton cercle</small>
-    </div>
+    <div id="team-list" class="empty">Chargement…</div>
   </div>
 </div>
+<script>
+(function(){
+  var members=[], list=document.getElementById('team-list'), search=document.getElementById('team-search');
+  function render(){
+    var q=search.value.trim().toLowerCase();
+    var filtered=members.filter(function(m){return ((m.full_name||'')+' '+(m.email||'')).toLowerCase().includes(q)});
+    list.replaceChildren();
+    if(!filtered.length){list.className='empty';list.textContent=q?'Aucun résultat':'Aucun partenaire pour le moment';return;}
+    list.className='';
+    filtered.forEach(function(m){
+      var row=document.createElement('div');row.className='row';row.style.cssText='padding:12px 0;border-top:1px solid var(--border);justify-content:space-between';
+      var name=document.createElement('div');var strong=document.createElement('strong');strong.textContent=m.full_name||m.email||'Partenaire';name.appendChild(strong);
+      var email=document.createElement('div');email.style.cssText='color:var(--t3);font-size:12px';email.textContent=m.email||'';name.appendChild(email);row.appendChild(name);
+      var info=document.createElement('span');info.style.color='var(--t3)';info.textContent='Cercle '+m.depth;row.appendChild(info);list.appendChild(row);
+    });
+  }
+  search.addEventListener('input',render);
+  api('/api/team','POST',{token:TOKEN}).then(function(d){
+    if(!d.success)throw Error(d.error||'Équipe indisponible.');
+    members=d.members||[];document.getElementById('team-count').textContent='👥 Mon équipe ('+members.length+')';render();
+  }).catch(function(e){list.textContent=e.message||'Équipe indisponible.'});
+})();
+</script>
 </body></html>

@@ -68,7 +68,7 @@ function showMsg(id, text, ok) {
   try {
     var data = await api('/api/check-auth','POST',{token:TOKEN});
     if (data.valid && data.code) {
-      var base = (location.origin || 'https://cercle.nyxia.top');
+      var base = 'https://nyxia.top';
       document.getElementById('lien-perso').value = base + '/r/' + data.code;
     }
   } catch(e) {}

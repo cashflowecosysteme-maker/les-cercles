@@ -209,55 +209,19 @@ async function verifyPassword(password, salt, hash) {
 
 
 // ───────────── MARKETPLACE PRODUITS (D1) ─────────────
-async function handleListProducts(request, env) {
-  if (!env.DB) return json({ products: [] });
-  if (typeof ensureMarketplaceBillingColumns === 'function') await ensureMarketplaceBillingColumns(env);
-  if (typeof ensureMarketplacePromoColumns === 'function') await ensureMarketplacePromoColumns(env);
-  try {
-    const url = new URL(request.url);
-    let token = url.searchParams.get('token') || request.headers.get('X-Cercle-Token') || '';
-    // body token optional for POST-style - GET uses header/query
-    let session = null;
-    if (token && env.CASHFLOW_KV) {
-      const raw = await env.CASHFLOW_KV.get('session:' + token);
-      if (raw) try { session = JSON.parse(raw); } catch (_) {}
-    }
-    const isSuper = session && (session.role === 'superadmin' || session.isSuperAdmin === true);
+async function merchantAccount(request, env, body = {}) {
+  const session = await sessionFromRequest(request, env, body);
+  if (!session || !env.DB || session.role !== 'admin') return null;
+  return await env.DB.prepare("SELECT id, role, affiliate_code FROM users WHERE id = ? AND role = 'admin'").bind(session.userId || session.id || '').first();
+}
 
-    let results = [];
-    if (isSuper) {
-      const r = await env.DB.prepare(
-        `SELECT id, title, description_short, price, price_monthly, billing_type, status, image_url, promo_code, commission_n1, commission_n2, commission_n3, seller_id, join_type, join_url, created_at
-         FROM marketplace_products ORDER BY created_at DESC LIMIT 200`
-      ).all();
-      results = r.results || [];
-    } else {
-      // Admin Cercle : UNIQUEMENT ses produits (jamais ceux du Super Admin)
-      const uid = session && (session.userId || session.id) || null;
-      if (uid) {
-        const r = await env.DB.prepare(
-          `SELECT id, title, description_short, price, price_monthly, billing_type, status, image_url, promo_code, commission_n1, commission_n2, commission_n3, seller_id, join_type, join_url, created_at
-           FROM marketplace_products
-           WHERE seller_id = ?
-           ORDER BY created_at DESC LIMIT 200`
-        ).bind(uid).all();
-        results = r.results || [];
-      } else {
-        // Sans session claire : ne pas exposer les produits Super Admin
-        const r = await env.DB.prepare(
-          `SELECT id, title, description_short, price, price_monthly, billing_type, status, image_url, promo_code, commission_n1, commission_n2, commission_n3, seller_id, join_type, join_url, created_at
-           FROM marketplace_products
-           WHERE seller_id IS NOT NULL AND seller_id != '' AND seller_id != 'superadmin' AND seller_id != 'SUPERADMIN'
-           ORDER BY created_at DESC LIMIT 200`
-        ).all();
-        results = r.results || [];
-      }
-    }
-    return json({ products: results });
-  } catch (e) {
-    console.error('list products', e);
-    return json({ products: [], error: String(e.message || e) });
-  }
+async function handleListProducts(request, env) {
+  const seller = await merchantAccount(request, env, {token:new URL(request.url).searchParams.get('token') || ''});
+  if (!seller) return json({error:'Accès réservé au commerçant.'},403);
+  await ensureMarketplaceBillingColumns(env);
+  await ensureMarketplacePromoColumns(env);
+  const r = await env.DB.prepare(`SELECT id,title,description_short,price,price_monthly,billing_type,status,image_url,affiliate_link,promo_code,promo_guide,commission_n1,commission_n2,commission_n3,seller_id,join_type,join_url,created_at FROM marketplace_products WHERE seller_id = ? ORDER BY created_at DESC LIMIT 200`).bind(seller.id).all();
+  return json({products:r.results || []});
 }
 
 
@@ -293,82 +257,49 @@ async function ensureMarketplaceBillingColumns(env) {
 
 
 async function handleUpdateProduct(request, env) {
-  if (!env.DB) return json({ error: 'DB absente' }, 500);
-  if (typeof ensureMarketplaceBillingColumns === 'function') await ensureMarketplaceBillingColumns(env);
-  await ensureMarketplacePromoColumns(env);
   const body = await request.json().catch(() => ({}));
-  const session = await sessionFromRequest(request,env,body);
-  if (!session || session.role !== 'admin') return json({error:'Non autorisé.'},401);
-  const id = (body.id || '').trim();
-  if (!id) return json({ error: 'Id requis.' }, 400);
-  try {
-    const row = await env.DB.prepare('SELECT id, seller_id FROM marketplace_products WHERE id = ?').bind(id).first();
-    if (!row) return json({ error: 'Produit introuvable.' }, 404);
-    if (row.seller_id !== (session.userId || session.id)) return json({error:'Ce produit appartient à un autre vendeur.'},403);
-    if (isSuperAdminProduct(row)) {
-      return json({ error: 'Ce produit appartient au Super Admin. Modification réservée au Super Admin Univers.' }, 403);
+  const seller = await merchantAccount(request, env, body);
+  if (!seller) return json({error:'Accès réservé au commerçant.'},403);
+  const id = String(body.id || '').trim();
+  if (!id) return json({error:'Id requis.'},400);
+  if (body.status != null && !['draft','archived'].includes(body.status)) return json({error:'Publication réservée au Super Admin.'},403);
+  await ensureMarketplaceBillingColumns(env);
+  await ensureMarketplacePromoColumns(env);
+  const fields = {title:'title',description:'description_short',price:'price',price_monthly:'price_monthly',billing_type:'billing_type',imageUrl:'image_url',affiliateLink:'affiliate_link',promoCode:'promo_code',promo_guide:'promo_guide',join_type:'join_type',join_url:'join_url',commission_n1:'commission_n1',commission_n2:'commission_n2',commission_n3:'commission_n3'};
+  const changes=[],values=[];
+  for (const [key,col] of Object.entries(fields)) {
+    if (!(key in body)) continue;
+    let v=body[key];
+    if (key.startsWith('commission_') || key === 'price' || key === 'price_monthly') {
+      v=Number(v || 0);
+      if (!Number.isFinite(v) || v<0 || (key.startsWith('commission_') && v>100)) return json({error:'Prix ou commission invalide.'},400);
+    } else {
+      v=String(v ?? '').trim();
+      if (key==='title' && !v) return json({error:'Titre requis.'},400);
+      if (key==='billing_type' && !['one_time','subscription','both'].includes(v)) return json({error:'Tarif invalide.'},400);
+      if (key==='join_type' && !['free','paid'].includes(v)) return json({error:'Type de cercle invalide.'},400);
+      if (key==='join_url' && !v) v='https://repertoire.nyxia.top/inscription.html?product='+encodeURIComponent(id)+'&ref='+encodeURIComponent(seller.affiliate_code||'');
+      if (['imageUrl','affiliateLink','join_url'].includes(key) && v) {try {if (!['https:','http:'].includes(new URL(v).protocol)) throw Error();} catch (_) {return json({error:'Lien URL invalide.'},400);}}
     }
-    const rates=[1,2,3].map(n=>{const raw=body['commission_n'+n]??body['n'+n];return raw==null?null:Number(raw)});
-    if(rates.some(v=>v!==null&&(!Number.isFinite(v)||v<0||v>100)))return json({error:'Chaque commission doit être comprise entre 0 et 100.'},400);
-    const status = body.status != null ? String(body.status) : null;
-    await env.DB.prepare(
-      `UPDATE marketplace_products SET
-        title = COALESCE(?, title),
-        description_short = COALESCE(?, description_short),
-        commission_n1 = COALESCE(?, commission_n1),
-        commission_n2 = COALESCE(?, commission_n2),
-        commission_n3 = COALESCE(?, commission_n3),
-        price = COALESCE(?, price),
-        price_monthly = COALESCE(?, price_monthly),
-        billing_type = COALESCE(?, billing_type),
-        affiliate_link = COALESCE(?, affiliate_link),
-        image_url = COALESCE(?, image_url),
-        promo_code = COALESCE(?, promo_code),
-        promo_guide = COALESCE(?, promo_guide),
-        join_url = COALESCE(?, join_url),
-        join_type = COALESCE(?, join_type),
-        status = COALESCE(?, status),
-        updated_at = datetime('now')
-       WHERE id = ?`
-    ).bind(
-      body.title || null,
-      body.description || body.description_short || null,
-      ...rates,
-      body.price != null ? Number(body.price) : null,
-      body.price_monthly != null ? Number(body.price_monthly) : null,
-      body.billing_type || null,
-      body.affiliateLink || body.affiliate_link || null,
-      body.imageUrl || body.image_url || null,
-      body.promoCode || body.promo_code || null,
-      (body.promo_guide || body.promoGuide || '').trim() || null,
-      (body.join_url || body.joinUrl || '').trim() || null,
-      (body.join_type || body.joinType) || null,
-      status,
-      id
-    ).run();
-    return json({ success: true, id, status });
-  } catch (e) {
-    return json({ error: String(e.message || e) }, 500);
+    changes.push(col+' = ?'); values.push(v);
   }
+  if (!changes.length && body.status==null) return json({error:'Aucune modification.'},400);
+  changes.push('status = ?');values.push(body.status==='archived'?'archived':'draft');
+  const result=await env.DB.prepare('UPDATE marketplace_products SET '+changes.join(', ')+", updated_at = datetime('now') WHERE id = ? AND seller_id = ?").bind(...values,id,seller.id).run();
+  if (!result.meta?.changes) return json({error:'Produit introuvable ou non autorisé.'},404);
+  return json({success:true,id,status:values[values.length-1]});
 }
 
 
 async function handleDeleteProduct(request, env) {
-  if (!env.DB) return json({ error: 'DB absente' }, 500);
   const body = await request.json().catch(() => ({}));
-  const id = (body.id || '').trim();
-  if (!id) return json({ error: 'Id requis.' }, 400);
-  try {
-    const row = await env.DB.prepare('SELECT id, seller_id FROM marketplace_products WHERE id = ?').bind(id).first();
-    if (!row) return json({ error: 'Produit introuvable.' }, 404);
-    if (isSuperAdminProduct(row)) {
-      return json({ error: 'Ce produit appartient au Super Admin. Suppression réservée au Super Admin Univers.' }, 403);
-    }
-    await env.DB.prepare('DELETE FROM marketplace_products WHERE id = ?').bind(id).run();
-    return json({ success: true });
-  } catch (e) {
-    return json({ error: String(e.message || e) }, 500);
-  }
+  const seller = await merchantAccount(request, env, body);
+  if (!seller) return json({error:'Accès réservé au commerçant.'},403);
+  const id = String(body.id || '').trim();
+  if (!id) return json({error:'Id requis.'},400);
+  const result = await env.DB.prepare("UPDATE marketplace_products SET status = 'archived', updated_at = datetime('now') WHERE id = ? AND seller_id = ?").bind(id,seller.id).run();
+  if (!result.meta?.changes) return json({error:'Produit introuvable ou non autorisé.'},404);
+  return json({success:true});
 }
 
 
@@ -559,6 +490,7 @@ async function handleSaleWebhook(request, env) {
   if (!Number.isFinite(amount) || amount < 0) return json({error:'Montant invalide.'},400);
   const currency = String(body.currency || data.currency || 'CAD').toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) return json({error:'Devise invalide.'},400);
+  if(refCode && !(await env.DB.prepare('SELECT id FROM users WHERE affiliate_code = ?').bind(refCode).first())) return json({error:'Code promoteur introuvable.'},400);
   const result = await writeSaleCommissions(env, {
     externalId, currency,
     sellerId,
@@ -619,11 +551,25 @@ async function handleMyWebhookInfo(request, env) {
       amount: 97,
       ref: 'CODE_PROMOTEUR',
       product_id: 'UUID_PRODUIT',
+      transaction_id: 'IDENTIFIANT_UNIQUE_DE_LA_TRANSACTION',
       source: 'systeme.io'
     }
   });
 }
 
+async function merchantTeamRows(env, sellerId) {
+  const rows=await env.DB.prepare(`WITH RECURSIVE team(id,depth,path) AS (
+    SELECT id,1,',' || id || ',' FROM users WHERE parent_id = ? AND id <> ?
+    UNION ALL SELECT u.id,t.depth+1,t.path || u.id || ',' FROM users u JOIN team t ON u.parent_id=t.id WHERE t.depth<3 AND u.id<>? AND instr(t.path,',' || u.id || ',')=0
+  ) SELECT u.id,u.full_name,u.email,u.created_at,t.depth FROM team t JOIN users u ON u.id=t.id ORDER BY t.depth,u.created_at DESC`).bind(sellerId,sellerId,sellerId).all();
+  return rows.results || [];
+}
+async function handleMerchantTeam(request, env) {
+  const body=await request.json().catch(()=>({}));
+  const seller=await merchantAccount(request,env,body);
+  if(!seller) return json({error:'Accès réservé au commerçant.'},403);
+  return json({success:true,members:await merchantTeamRows(env,seller.id)});
+}
 async function handleStats(request, env) {
   if (!env.DB) return json({ error: 'DB absente' }, 500);
   await ensureSchema(env);
@@ -662,30 +608,16 @@ async function handleStats(request, env) {
     }
   } catch (e) { console.error('stats products', e); }
 
-  // Cercle : downline directe (parent_id = user)
-  let team_n1 = 0, team_total = 0;
-  try {
-    if (userId) {
-      const n1 = await env.DB.prepare(`SELECT COUNT(*) as c FROM users WHERE parent_id = ?`).bind(userId).first();
-      team_n1 = Number(n1 && n1.c || 0);
-      // approx total via affiliates table if present
-      try {
-        const aff = await env.DB.prepare(`SELECT id FROM affiliates WHERE user_id = ?`).bind(userId).first();
-        if (aff) {
-          const down = await env.DB.prepare(
-            `SELECT COUNT(*) as c FROM affiliates WHERE parent_affiliate_id = ? OR grandparent_affiliate_id = ?`
-          ).bind(aff.id, aff.id).first();
-          team_total = Number(down && down.c || 0) + team_n1;
-        } else team_total = team_n1;
-      } catch (_) { team_total = team_n1; }
-    }
-  } catch (e) { console.error('stats team', e); }
-
+  // Même périmètre que Mon équipe (trois niveaux).
+  let team_n1=0,team_total=0;
+  const team=await merchantTeamRows(env,userId);
+  team_n1=team.filter(m=>Number(m.depth)===1).length;
+  team_total=team.length;
   // Clics exclusivement rattachés au code du compte vérifié dans D1.
   const clicks = await nyxPersonalClicks(env,code);
 
   // Gains / à payer selon rôle
-  let gains = 0, pending = 0, to_pay = 0;
+  let gains = 0, pending = 0, to_pay = 0, paid_out = 0;
   try {
     await ensureCommissionsTable(env);
     if (userId) {
@@ -697,6 +629,8 @@ async function handleStats(request, env) {
       // Ce que JE dois (seller = Admin propriétaire)
       const tp = await env.DB.prepare(`SELECT COALESCE(SUM(amount),0) as s FROM commissions WHERE seller_id = ? AND status = 'pending'`).bind(userId).first();
       to_pay = Number(tp && tp.s || 0);
+      const paid = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM commissions WHERE seller_id = ? AND status = 'paid'").bind(userId).first();
+      paid_out = Number(paid?.s || 0);
     }
   } catch (e) { console.error('stats gains', e); }
 
@@ -716,7 +650,7 @@ async function handleStats(request, env) {
     products_total, products_active, products_draft,
     team_n1, team_total,
     clicks,
-    gains, pending, to_pay,
+    gains, pending, to_pay, paid_out,
     users_total, affiliates_total, admins_total,
     code: code || null,
     userId: userId || null
@@ -728,16 +662,13 @@ async function handleCreateProduct(request, env) {
   await ensureMarketplacePromoColumns(env);
   if (!env.DB) return json({ error: 'Base non configurée.' }, 500);
   const body = await request.json().catch(() => ({}));
-  const token = body.token || request.headers.get('X-Cercle-Token');
-  let sellerId = null;
-  if (token) {
-    const raw = await env.CASHFLOW_KV.get('session:' + token);
-    if (raw) {
-      try { sellerId = JSON.parse(raw).userId || null; } catch (_) {}
-    }
-  }
-  const creator = await sessionFromRequest(request,env,body);
-  if (!creator || creator.role !== 'admin' || !sellerId) return json({error:'Accès réservé au commerçant.'},403);
+  const seller = await merchantAccount(request, env, body);
+  if (!seller) return json({error:'Accès réservé au commerçant.'},403);
+  const sellerId=seller.id;
+  const prices=[Number(body.price||0),Number(body.price_monthly||body.priceMonthly||0)];
+  if(prices.some(n=>!Number.isFinite(n)||n<0)) return json({error:'Prix invalide.'},400);
+  for (const raw of [body.imageUrl||body.image_url,body.affiliateLink||body.affiliate_link,body.join_url||body.joinUrl]) if(raw) {try {if(!['https:','http:'].includes(new URL(raw).protocol))throw Error();}catch(_){return json({error:'Lien URL invalide.'},400);}}
+  if(body.join_type && !['free','paid'].includes(body.join_type)) return json({error:'Type de cercle invalide.'},400);
   let rates; try { rates=[1,2,3].map(n=>nyxRate(body['commission_n'+n]) ?? 0); } catch(e) { return json({error:e.message},400); }
   const title = (body.title || '').trim();
   if (!title) return json({ error: 'Titre requis.' }, 400);
@@ -746,68 +677,22 @@ async function handleCreateProduct(request, env) {
   // Admin Cercle : toujours brouillon → Super Admin valide la publication
   const status = 'draft';
   await ensureSchema(env);
-  await env.DB.prepare(
-    `INSERT INTO marketplace_products
-     (id, seller_id, title, description_short, image_url, price, price_monthly, billing_type, commission_n1, commission_n2, commission_n3, affiliate_link, promo_code, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(
-    id,
-    sellerId,
-    title,
-    (body.description || body.description_short || '').trim(),
-    (body.imageUrl || body.image_url || '').trim() || null,
-    Number(body.price || 0),
-    Number(body.price_monthly || body.priceMonthly || 0),
-    (['one_time','subscription','both'].includes(String(body.billing_type || body.billingType || ''))
-      ? String(body.billing_type || body.billingType)
-      : 'one_time'),
-    rates[0],
-    rates[1],
-    rates[2],
-    (body.affiliateLink || body.affiliate_link || '').trim() || null,
-    (body.promoCode || body.promo_code || '').trim() || null,
-    status,
-    now,
-    now
-  ).run();
-  
+  await ensureMarketplaceBillingColumns(env);
   await ensureMarketplacePromoColumns(env);
-  try {
-    // Lien "Rejoindre le cercle" auto : page produit + code parrain du vendeur (Admin)
-    let joinUrl = (body.join_url || body.joinUrl || '').trim();
-    let joinType = (body.join_type || body.joinType || 'free');
-    if (!joinUrl) {
-      let affCode = '';
-      if (sellerId && env.DB) {
-        try {
-          const u = await env.DB.prepare('SELECT affiliate_code FROM users WHERE id = ?').bind(sellerId).first();
-          if (u && u.affiliate_code) affCode = String(u.affiliate_code);
-        } catch (_) {}
-      }
-      if (!affCode && body.token && env.CASHFLOW_KV) {
-        try {
-          const raw = await env.CASHFLOW_KV.get('session:' + body.token);
-          if (raw) {
-            const s = JSON.parse(raw);
-            affCode = s.code || s.affiliate_code || s.affiliateCode || '';
-          }
-        } catch (_) {}
-      }
-      const base = (env.SITE_URL && String(env.SITE_URL).includes('repertoire'))
-        ? String(env.SITE_URL).replace(/\/$/, '')
-        : 'https://repertoire.nyxia.top';
-      joinUrl = base + '/?product=' + encodeURIComponent(id) + (affCode ? ('&ref=' + encodeURIComponent(String(affCode).toUpperCase())) : '');
-    }
-    await env.DB.prepare(
-      `UPDATE marketplace_products SET promo_guide = ?, join_url = ?, join_type = ? WHERE id = ?`
-    ).bind(
-      (body.promo_guide || body.promoGuide || '').trim() || null,
-      joinUrl || null,
-      joinType,
-      id
-    ).run();
-  } catch (e) { console.error('promo fields', e); }
-return json({ success: true, id, status });
+  const joinType=body.join_type||body.joinType||'free';
+  const joinUrl=(body.join_url||body.joinUrl||'').trim() ||
+    ('https://repertoire.nyxia.top/inscription.html?product='+encodeURIComponent(id)+'&ref='+encodeURIComponent(seller.affiliate_code||''));
+  await env.DB.prepare(`INSERT INTO marketplace_products
+    (id,seller_id,title,description_short,image_url,price,price_monthly,billing_type,commission_n1,commission_n2,commission_n3,affiliate_link,promo_code,status,created_at,updated_at,promo_guide,join_url,join_type)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+    id,sellerId,title,(body.description||body.description_short||'').trim(),
+    (body.imageUrl||body.image_url||'').trim()||null,prices[0],prices[1],
+    ['one_time','subscription','both'].includes(body.billing_type||body.billingType)?(body.billing_type||body.billingType):'one_time',
+    ...rates,(body.affiliateLink||body.affiliate_link||'').trim()||null,
+    (body.promoCode||body.promo_code||'').trim()||null,status,now,now,
+    (body.promo_guide||body.promoGuide||'').trim()||null,joinUrl,joinType
+  ).run();
+  return json({ success: true, id, status });
 }
 
 
@@ -1199,12 +1084,15 @@ const url = new URL(request.url);
     const path = url.pathname;
 
     if (path === '/' || path === '') {
-      return env.ASSETS.fetch(new Request(new URL('/index.html', request.url), request));
+      return Response.redirect(url.origin + '/login.html', 302);
     }
     // Lien de création d'équipe / parrainage → inscription
     if (path.startsWith('/r/')) {
       const code = path.slice(3).split('/')[0];
-      return Response.redirect(url.origin + '/inscription.html?ref=' + encodeURIComponent(code), 302);
+      const target = new URL('https://repertoire.nyxia.top/r/' + encodeURIComponent(code));
+      const pid=url.searchParams.get('pid');
+      if(pid){const product=new URL('https://repertoire.nyxia.top/produit.html');product.searchParams.set('id',pid);product.searchParams.set('ref',code);return Response.redirect(product,302);}
+      return Response.redirect(target,302);
     }
 
     try {
@@ -1219,6 +1107,7 @@ const url = new URL(request.url);
       if ((path === '/api/repertoire' || path === '/api/marketplace/public') && request.method === 'GET') return await handlePublicRepertoire(request, env);
       if (path === '/api/product' && request.method === 'GET') return await handleGetProduct(request, env, url);
       if (path === '/api/helpdesk' && request.method === 'POST') return await handleHelpdesk(request, env);
+      if (path === '/api/team' && request.method === 'POST') return await handleMerchantTeam(request, env);
       if (path === '/api/stats' && (request.method === 'GET' || request.method === 'POST')) return await handleStats(request, env);
       if (path === '/api/webhooks/vente' && request.method === 'POST') return await handleSaleWebhook(request, env);
       if (path === '/api/my-webhook' && request.method === 'POST') return await handleMyWebhookInfo(request, env);
